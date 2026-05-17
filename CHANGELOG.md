@@ -1,6 +1,22 @@
 # CHANGELOG
 
 
+## v1.5.0 (2026-05-17)
+
+### Features
+
+- Non-tty-режим для systemd/cron — без интерактивных вопросов
+  ([`a6c1900`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/a6c1900b29b38fee72cb5c2ba3770fd0c86967ac))
+
+Под systemd/cron stdin не TTY и любое input() блокирует запуск навсегда. Теперь: - prompt_log_level:
+  при non-TTY возвращает default (LOG_LEVEL из .env), ничего не спрашивая. - _confirm_chats: при
+  non-TTY резолвит чаты и стартует молча; если хоть один не найден — SystemExit с понятной ошибкой
+  (systemd увидит). - _authorize_if_needed: при non-TTY без telethon.session падаем сразу с
+  инструкцией "запустите руками для входа по SMS-коду".
+
+Интерактивный запуск ./telethonbot работает как раньше — все вопросы на месте.
+
+
 ## v1.4.1 (2026-05-17)
 
 ### Bug Fixes

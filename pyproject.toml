@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telethonbot-redirectmsg"
-version = "1.4.1"
+version = "1.5.0"
 description = "Telegram-бот для автоматической пересылки сообщений между чатами с поддержкой MTProxy"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,6 +19,7 @@ dependencies = [
 
 [project.scripts]
 telethonbot = "bot.__main__:run"
+
 
 
 
