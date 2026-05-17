@@ -16,10 +16,15 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from telethon import TelegramClient, events
-from telethon.errors import FloodWaitError, RPCError
+from telethon.errors import ChatForwardsRestrictedError, FloodWaitError, RPCError
 from telethon.tl.types import MessageMediaWebPage
 
-from bot.media import cleanup, download_message_media, pick_caption
+from bot.media import (
+    cleanup,
+    download_message_media,
+    media_send_kwargs,
+    pick_caption,
+)
 from bot.routing import (
     TopicRule,
     collect_hashtags,
@@ -56,6 +61,37 @@ async def _with_retry(coro_factory, description: str):
             await asyncio.sleep(delay)
     assert last_exc is not None
     raise last_exc
+
+
+async def _try_forward(client: TelegramClient, target: int, messages, description: str) -> bool:
+    """Пробует переслать сообщение(я) как есть через forward_messages.
+    drop_author=True — чтобы выглядело как наше сообщение (без шапки
+    "Forwarded from"), это сохраняет существующий UX бота.
+    Возвращает True при успехе. False — если источник запретил пересылку
+    (noforwards), в этом случае вызывающий код должен скачать и
+    переотправить от себя. Остальные ошибки пробрасываются."""
+    msgs = list(messages) if isinstance(messages, (list, tuple)) else [messages]
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        try:
+            await client.forward_messages(target, msgs, drop_author=True)
+            return True
+        except ChatForwardsRestrictedError:
+            log.info("Источник защищён от пересылки — fallback на download для %s", description)
+            return False
+        except FloodWaitError as exc:
+            wait = exc.seconds + 1
+            log.warning("FloodWait %d с на '%s', ждём...", wait, description)
+            await asyncio.sleep(wait)
+        except (RPCError, ConnectionError, OSError) as exc:
+            if attempt == RETRY_ATTEMPTS:
+                raise
+            delay = RETRY_BASE_DELAY * (2 ** (attempt - 1))
+            log.warning(
+                "forward %d/%d '%s' упал: %s. Повтор через %.1f с",
+                attempt, RETRY_ATTEMPTS, description, exc, delay,
+            )
+            await asyncio.sleep(delay)
+    return False
 
 
 def register_handler(
@@ -103,6 +139,12 @@ def register_handler(
             log.exception("Ошибка при обработке сообщения id=%s", message.id)
 
 
+def _can_forward(targets: list[int | None]) -> bool:
+    """Telethon.forward_messages не принимает top_msg_id, поэтому forward
+    возможен только когда не нужна доставка в конкретную тему форума."""
+    return all(t is None for t in targets)
+
+
 def _resolve_targets(
     tags: set[str], rules: list[TopicRule], use_topics: bool
 ) -> list[int | None]:
@@ -142,6 +184,11 @@ async def _handle_album(
     tags = collect_hashtags(collected)
     targets = _resolve_targets(tags, rules, use_topics)
 
+    if _can_forward(targets) and await _try_forward(
+        client, redirect_chat_id, collected, f"album(grouped_id={grouped_id})"
+    ):
+        return
+
     files: list[Path] = []
     try:
         for msg in collected:
@@ -174,6 +221,12 @@ async def _handle_media(
     tags = extract_hashtags(caption)
     targets = _resolve_targets(tags, rules, use_topics)
 
+    if _can_forward(targets) and await _try_forward(
+        client, redirect_chat_id, message, f"media(id={message.id})"
+    ):
+        return
+
+    send_kwargs = media_send_kwargs(message)
     path = await _with_retry(
         lambda: download_message_media(message, temp_dir),
         f"download_media(id={message.id})",
@@ -184,7 +237,11 @@ async def _handle_media(
         for reply_to in targets:
             await _with_retry(
                 lambda rt=reply_to: client.send_file(
-                    redirect_chat_id, str(path), caption=caption, reply_to=rt
+                    redirect_chat_id,
+                    str(path),
+                    caption=caption,
+                    reply_to=rt,
+                    **send_kwargs,
                 ),
                 f"send_file(media, reply_to={reply_to})",
             )
@@ -202,6 +259,12 @@ async def _handle_webpage(
         return
     tags = extract_hashtags(text)
     targets = _resolve_targets(tags, rules, use_topics)
+
+    if _can_forward(targets) and await _try_forward(
+        client, redirect_chat_id, message, f"webpage(id={message.id})"
+    ):
+        return
+
     for reply_to in targets:
         await _with_retry(
             lambda rt=reply_to: client.send_message(
@@ -214,6 +277,12 @@ async def _handle_webpage(
 async def _handle_text(client, message, redirect_chat_id, rules, use_topics) -> None:
     tags = extract_hashtags(message.text)
     targets = _resolve_targets(tags, rules, use_topics)
+
+    if _can_forward(targets) and await _try_forward(
+        client, redirect_chat_id, message, f"text(id={message.id})"
+    ):
+        return
+
     for reply_to in targets:
         await _with_retry(
             lambda rt=reply_to: client.send_message(

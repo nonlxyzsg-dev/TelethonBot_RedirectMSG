@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 _EXT_BY_KIND = {
     "photo": ".jpg",
     "video": ".mp4",
+    "video_note": ".mp4",
     "voice": ".ogg",
     "audio": ".mp3",
     "sticker": ".webp",
@@ -24,17 +25,40 @@ _EXT_BY_KIND = {
 def _kind_of(message) -> str:
     if getattr(message, "photo", None):
         return "photo"
-    if getattr(message, "video", None):
-        return "video"
+    if getattr(message, "video_note", None):
+        return "video_note"
     if getattr(message, "voice", None):
         return "voice"
-    if getattr(message, "audio", None):
-        return "audio"
     if getattr(message, "sticker", None):
         return "sticker"
     if getattr(message, "gif", None):
         return "gif"
+    if getattr(message, "video", None):
+        return "video"
+    if getattr(message, "audio", None):
+        return "audio"
     return "file"
+
+
+def media_send_kwargs(message) -> dict:
+    """Доп. параметры для send_file при re-upload, чтобы Telegram отобразил
+    медиа нативно: голосовое — как voice, кружочек — как video_note, стикер
+    и анимация — со своими DocumentAttribute. Без этого `.ogg` уходит как
+    обычный аудио-файл, круглый `.mp4` — как обычное видео и т.д."""
+    if getattr(message, "voice", None):
+        return {"voice_note": True}
+    if getattr(message, "video_note", None):
+        return {"video_note": True}
+    doc = getattr(getattr(message, "media", None), "document", None)
+    if doc is not None and (
+        getattr(message, "sticker", None) or getattr(message, "gif", None)
+    ):
+        return {
+            "attributes": list(doc.attributes),
+            "mime_type": doc.mime_type,
+            "force_document": False,
+        }
+    return {}
 
 
 def guess_ext(message) -> str:
