@@ -1,6 +1,24 @@
 # CHANGELOG
 
 
+## v1.4.0 (2026-05-17)
+
+### Features
+
+- Forward-first работает с темами форума через top_msg_id
+  ([`71a3dff`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/71a3dffa74a63727ffe946da001b6ebce0148417))
+
+Перевёл _try_forward с client.forward_messages (без top_msg_id) на raw
+  ForwardMessagesRequest(top_msg_id=...). Теперь FORWARD_FIRST=true даёт эффект и в реальной
+  конфигурации с USE_TOPICS=true + tags_for_topics: форвард приходит сразу в нужную тему форума,
+  никаких скачиваний.
+
+_maybe_forward теперь шлёт по форварду на каждый target из _resolve_ targets. Защищённый источник
+  определяем через chat.noforwards до начала рассылки, чтобы не получить дубли (часть target
+  доставлена форвардом, остальные через fallback). На неожиданные ошибки — общий fallback на
+  download+upload.
+
+
 ## v1.3.0 (2026-05-17)
 
 ### Features
