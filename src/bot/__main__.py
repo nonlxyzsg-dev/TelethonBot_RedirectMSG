@@ -8,9 +8,15 @@
 from __future__ import annotations
 
 import asyncio
+import getpass
 import logging
 
 from telethon import TelegramClient
+from telethon.errors import (
+    PhoneCodeExpiredError,
+    PhoneCodeInvalidError,
+    SessionPasswordNeededError,
+)
 from telethon.network import ConnectionTcpMTProxyRandomizedIntermediate
 
 from bot.config import Settings, load_settings
@@ -79,10 +85,36 @@ async def _start_client(settings: Settings) -> TelegramClient:
 
 
 async def _authorize_if_needed(client: TelegramClient, settings: Settings) -> None:
-    """Выполняет start() для запроса кода входа, если пользователь ещё не авторизован."""
-    if not await client.is_user_authorized():
-        log.warning("Требуется авторизация. Введите код из Telegram когда попросят.")
-        await client.start()
+    """Интерактивный auth-flow для незавершённой сессии.
+
+    Не используем client.start(): в Telethon он повторно зовёт sign_in
+    при опечатке в коде, но phone_code_hash к этому моменту уже теряется
+    и падает с 'You also need to provide a phone_code_hash'. Тут мы сами
+    держим hash между попытками и обрабатываем 2FA и истёкший код."""
+    if await client.is_user_authorized():
+        return
+
+    log.warning("Требуется авторизация.")
+    phone = input("Введите номер телефона (например +79991234567): ").strip()
+
+    sent = await client.send_code_request(phone)
+    code_hash = sent.phone_code_hash
+
+    while True:
+        code = input("Введите код из Telegram: ").strip()
+        try:
+            await client.sign_in(phone=phone, code=code, phone_code_hash=code_hash)
+            return
+        except PhoneCodeInvalidError:
+            print("Неверный код. Попробуйте снова.")
+        except PhoneCodeExpiredError:
+            print("Код истёк, запрашиваю новый...")
+            sent = await client.send_code_request(phone)
+            code_hash = sent.phone_code_hash
+        except SessionPasswordNeededError:
+            password = getpass.getpass("Введите 2FA пароль: ")
+            await client.sign_in(password=password)
+            return
 
 
 async def _confirm_chats(
