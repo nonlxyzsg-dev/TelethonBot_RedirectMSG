@@ -1,6 +1,25 @@
 # CHANGELOG
 
 
+## v1.3.0 (2026-05-17)
+
+### Features
+
+- Forward_first как опциональный флаг (по умолчанию выкл.)
+  ([`2eb51d4`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/2eb51d47040f17dd10b4d658e32e2156487cf014))
+
+forward-first включается явно: FORWARD_FIRST=true в .env или "forward_first": true в config.json. По
+  умолчанию False — поведение старое (всегда download+upload), это безопасно для существующих
+  пользователей.
+
+_maybe_forward оборачивает _try_forward в try/except и проглатывает любые ошибки, чтобы сообщение
+  всегда дошло хотя бы через fallback download-путь. ChatForwardsRestrictedError так же откатывается
+  на download, как и раньше.
+
+Изменения media_send_kwargs (voice/video_note/sticker/gif) остаются включёнными всегда — это просто
+  фикс отображения медиа, не связан с выбором стратегии пересылки.
+
+
 ## v1.2.0 (2026-05-17)
 
 ### Documentation
