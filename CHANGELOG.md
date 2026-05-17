@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v1.4.1 (2026-05-17)
+
+### Bug Fixes
+
+- Корректная обработка опечатки в коде при авторизации
+  ([`99b61ac`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/99b61ac42b2767d3be7674a7d38c180f56fb63de))
+
+client.start() в Telethon при неверном коде перезапрашивает sign_in без сохранённого
+  phone_code_hash, что валит запуск с 'You also need to provide a phone_code_hash'. Заменили на
+  явный flow: send_code_request → запоминаем hash → sign_in в цикле с обработкой
+  PhoneCodeInvalidError, PhoneCodeExpired Error и SessionPasswordNeededError (2FA через getpass).
+
+
 ## v1.4.0 (2026-05-17)
 
 ### Features
