@@ -42,6 +42,7 @@ DEFAULTS: dict[str, str] = {
     "SESSION_NAME": "telethon",
     "LOG_LEVEL": "INFO",
     "USE_TOPICS": "false",
+    "FORWARD_FIRST": "false",
 }
 
 ROUTES_FILE_NAME = "routes.json"
@@ -57,6 +58,7 @@ JSON_KEY_TO_ENV: dict[str, str] = {
     "temp_files_dir": "TEMP_FILES_DIR",
     "session_name": "SESSION_NAME",
     "log_level": "LOG_LEVEL",
+    "forward_first": "FORWARD_FIRST",
 }
 
 
@@ -68,6 +70,7 @@ class Settings:
     chat_id_to_redirect_messages: int
     use_topics: bool = False
     topic_rules: tuple[TopicRule, ...] = ()
+    forward_first: bool = False
     device_model: str = DEFAULTS["DEVICE_MODEL"]
     system_version: str = DEFAULTS["SYSTEM_VERSION"]
     app_version: str = DEFAULTS["APP_VERSION"]
@@ -262,6 +265,7 @@ def load_settings(interactive: bool = True) -> Settings:
 
     use_topics = _to_bool(layer.get("USE_TOPICS")) if json_use_topics is None else json_use_topics
     rules = json_rules if json_rules is not None else _load_sidecar_routes()
+    forward_first = _to_bool(layer.get("FORWARD_FIRST"))
 
     return Settings(
         api_id=_to_int(layer["API_ID"], "API_ID"),
@@ -272,6 +276,7 @@ def load_settings(interactive: bool = True) -> Settings:
         ),
         use_topics=use_topics,
         topic_rules=tuple(rules),
+        forward_first=forward_first,
         device_model=layer.get("DEVICE_MODEL", DEFAULTS["DEVICE_MODEL"]),
         system_version=layer.get("SYSTEM_VERSION", DEFAULTS["SYSTEM_VERSION"]),
         app_version=layer.get("APP_VERSION", DEFAULTS["APP_VERSION"]),
