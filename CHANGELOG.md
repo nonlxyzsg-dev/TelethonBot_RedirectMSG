@@ -1,6 +1,26 @@
 # CHANGELOG
 
 
+## v1.2.0 (2026-05-17)
+
+### Documentation
+
+- Добавлен раздел про запуск на VPS (Linux + systemd)
+  ([`6f6f4b6`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/6f6f4b6c49500b96a934b074fed36a07f8f259d0))
+
+### Features
+
+- Forward-first и сохранение voice/video_note/sticker/gif при re-upload
+  ([`8a1a932`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/8a1a9325b93db2f16b04d1614f6e9a0a3e5b6c2e))
+
+- _try_forward пробует client.forward_messages(drop_author=True) первым для
+  media/album/text/webpage; на ChatForwardsRestrictedError падаем в существующий download+upload
+  путь. - forward возможен только когда reply_to=None (т.е. без маршрутизации в конкретную тему
+  форума) — forward_messages в Telethon 1.36 не принимает top_msg_id. - media.media_send_kwargs
+  пробрасывает voice_note/video_note и оригинальные DocumentAttribute стикеров/анимаций в send_file,
+  чтобы кружочки/голосовые не выглядели как обычное видео/аудио.
+
+
 ## v1.1.0 (2026-05-03)
 
 ### Documentation
