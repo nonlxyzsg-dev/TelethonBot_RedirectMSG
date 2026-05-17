@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import getpass
 import logging
+import sys
 
 from telethon import TelegramClient
 from telethon.errors import (
@@ -94,6 +95,13 @@ async def _authorize_if_needed(client: TelegramClient, settings: Settings) -> No
     if await client.is_user_authorized():
         return
 
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            "Нет сессии (telethon.session) и нет терминала для ввода кода. "
+            "Запустите бот руками один раз: ./telethonbot — и пройдите вход "
+            "по SMS-коду. Дальше systemd/cron подхватит готовую сессию."
+        )
+
     log.warning("Требуется авторизация.")
     phone = input("Введите номер телефона (например +79991234567): ").strip()
 
@@ -120,11 +128,45 @@ async def _authorize_if_needed(client: TelegramClient, settings: Settings) -> No
 async def _confirm_chats(
     client: TelegramClient, settings: Settings
 ) -> tuple[tuple[int, ...], int]:
-    """Проверяет доступ ко всем источникам и получателю. Возвращает (sources, redirect)."""
+    """Проверяет доступ ко всем источникам и получателю. Возвращает (sources, redirect).
+
+    Под systemd/cron (stdin не TTY) человек ничего не подтверждает: либо все
+    чаты резолвятся и бот стартует молча, либо хоть один не найден —
+    падаем с явной ошибкой, чтобы systemd её увидел и не перезапускал в
+    цикле без шансов."""
     monitored: tuple[int, ...] = settings.monitored_chat_ids
     redirect = settings.chat_id_to_redirect_messages
 
     await client.get_dialogs()
+
+    if not sys.stdin.isatty():
+        names: dict[int, str] = {}
+        for chat_id in monitored:
+            try:
+                entity = await client.get_entity(chat_id)
+            except ValueError as exc:
+                raise SystemExit(f"Источник {chat_id} не найден: {exc}") from exc
+            names[chat_id] = (
+                getattr(entity, "title", None)
+                or getattr(entity, "username", None)
+                or str(chat_id)
+            )
+        try:
+            r_entity = await client.get_entity(redirect)
+        except ValueError as exc:
+            raise SystemExit(f"Получатель {redirect} не найден: {exc}") from exc
+        r_name = (
+            getattr(r_entity, "title", None)
+            or getattr(r_entity, "username", None)
+            or str(redirect)
+        )
+        topics_desc = " с маршрутизацией по темам" if settings.use_topics else ""
+        sources_desc = ", ".join(f"'{names[c]}' ({c})" for c in monitored)
+        log.warning(
+            "non-TTY: пересылаем из [%s] в '%s' (%s)%s",
+            sources_desc, r_name, redirect, topics_desc,
+        )
+        return monitored, redirect
 
     while True:
         bad: list[int] = []

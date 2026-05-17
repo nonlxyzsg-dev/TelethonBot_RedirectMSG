@@ -32,7 +32,14 @@ def setup_logging(level_name: str, log_file: Path) -> None:
 
 
 def prompt_log_level(default: str = "INFO") -> str:
-    """Интерактивный выбор уровня логирования. Возвращает имя уровня."""
+    """Интерактивный выбор уровня логирования. Возвращает имя уровня.
+
+    Под systemd/cron stdin не TTY — тогда тихо возвращаем default, чтобы
+    не блокировать запуск ожиданием ввода."""
+    import sys
+    if not sys.stdin.isatty():
+        return default
+
     print("Выберите уровень логирования (Enter — оставить по умолчанию):")
     for num, name in LOG_LEVELS.items():
         marker = " (по умолчанию)" if name == default else ""
