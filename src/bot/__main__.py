@@ -189,11 +189,13 @@ async def run_async() -> None:
             temp_dir,
             use_topics=settings.use_topics,
             topic_rules=settings.topic_rules,
+            forward_first=settings.forward_first,
         )
         log.warning(
-            "Клиент запущен. Источников: %d, темы: %s. Ctrl+C для остановки.",
+            "Клиент запущен. Источников: %d, темы: %s, forward-first: %s. Ctrl+C для остановки.",
             len(monitored),
             "включены" if settings.use_topics else "выключены",
+            "вкл (экспериментально)" if settings.forward_first else "выкл",
         )
         await client.run_until_disconnected()
     finally:

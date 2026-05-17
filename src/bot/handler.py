@@ -101,12 +101,18 @@ def register_handler(
     temp_dir: Path,
     use_topics: bool = False,
     topic_rules: Iterable[TopicRule] = (),
+    forward_first: bool = False,
 ) -> None:
     """Регистрирует NewMessage-хэндлер на список источников.
 
     Если use_topics=True и есть правила — сообщение копируется во все
     темы, чьи правила сработали по хэштегам сообщения.
     Иначе — обычная пересылка одного сообщения в redirect_chat_id.
+
+    forward_first=True включает экспериментальный режим: бот сначала
+    пробует Telegram-форвард (быстро, без скачивания), и только при
+    ошибке или защите источника скачивает медиа и шлёт от себя.
+    По умолчанию выключен — поведение как раньше (всегда download+upload).
     """
     monitored = list(monitored_chat_ids)
     rules = list(topic_rules) if use_topics else []
@@ -121,19 +127,19 @@ def register_handler(
         try:
             if message.grouped_id:
                 await _handle_album(
-                    client, event, redirect_chat_id, temp_dir, rules, use_topics
+                    client, event, redirect_chat_id, temp_dir, rules, use_topics, forward_first
                 )
             elif isinstance(message.media, MessageMediaWebPage):
                 await _handle_webpage(
-                    client, message, redirect_chat_id, rules, use_topics
+                    client, message, redirect_chat_id, rules, use_topics, forward_first
                 )
             elif message.media:
                 await _handle_media(
-                    client, message, redirect_chat_id, temp_dir, rules, use_topics
+                    client, message, redirect_chat_id, temp_dir, rules, use_topics, forward_first
                 )
             elif message.text:
                 await _handle_text(
-                    client, message, redirect_chat_id, rules, use_topics
+                    client, message, redirect_chat_id, rules, use_topics, forward_first
                 )
         except Exception:
             log.exception("Ошибка при обработке сообщения id=%s", message.id)
@@ -143,6 +149,29 @@ def _can_forward(targets: list[int | None]) -> bool:
     """Telethon.forward_messages не принимает top_msg_id, поэтому forward
     возможен только когда не нужна доставка в конкретную тему форума."""
     return all(t is None for t in targets)
+
+
+async def _maybe_forward(
+    enabled: bool,
+    targets: list[int | None],
+    client: TelegramClient,
+    target_chat_id: int,
+    messages,
+    description: str,
+) -> bool:
+    """Экспериментальный гейт перед download-путём.
+
+    Возвращает True, только если forward_first включён в конфиге, маршрут
+    не требует доставки в тему форума и Telegram принял форвард. На любую
+    ошибку — логируем и возвращаем False, чтобы вызывающий код упал в
+    привычный download+re-upload путь и сообщение не потерялось."""
+    if not enabled or not _can_forward(targets):
+        return False
+    try:
+        return await _try_forward(client, target_chat_id, messages, description)
+    except Exception:
+        log.exception("forward-first упал на '%s', fallback на download", description)
+        return False
 
 
 def _resolve_targets(
@@ -166,7 +195,7 @@ def _resolve_targets(
 
 
 async def _handle_album(
-    client, event, redirect_chat_id, temp_dir, rules, use_topics
+    client, event, redirect_chat_id, temp_dir, rules, use_topics, forward_first
 ) -> None:
     grouped_id = event.message.grouped_id
     if not await _processed_groups.add_if_absent(grouped_id):
@@ -184,8 +213,9 @@ async def _handle_album(
     tags = collect_hashtags(collected)
     targets = _resolve_targets(tags, rules, use_topics)
 
-    if _can_forward(targets) and await _try_forward(
-        client, redirect_chat_id, collected, f"album(grouped_id={grouped_id})"
+    if await _maybe_forward(
+        forward_first, targets, client, redirect_chat_id, collected,
+        f"album(grouped_id={grouped_id})",
     ):
         return
 
@@ -215,14 +245,15 @@ async def _handle_album(
 
 
 async def _handle_media(
-    client, message, redirect_chat_id, temp_dir, rules, use_topics
+    client, message, redirect_chat_id, temp_dir, rules, use_topics, forward_first
 ) -> None:
     caption = message.text or None
     tags = extract_hashtags(caption)
     targets = _resolve_targets(tags, rules, use_topics)
 
-    if _can_forward(targets) and await _try_forward(
-        client, redirect_chat_id, message, f"media(id={message.id})"
+    if await _maybe_forward(
+        forward_first, targets, client, redirect_chat_id, message,
+        f"media(id={message.id})",
     ):
         return
 
@@ -250,7 +281,7 @@ async def _handle_media(
 
 
 async def _handle_webpage(
-    client, message, redirect_chat_id, rules, use_topics
+    client, message, redirect_chat_id, rules, use_topics, forward_first
 ) -> None:
     url = getattr(message.media.webpage, "url", None) if message.media.webpage else None
     text = message.text
@@ -260,8 +291,9 @@ async def _handle_webpage(
     tags = extract_hashtags(text)
     targets = _resolve_targets(tags, rules, use_topics)
 
-    if _can_forward(targets) and await _try_forward(
-        client, redirect_chat_id, message, f"webpage(id={message.id})"
+    if await _maybe_forward(
+        forward_first, targets, client, redirect_chat_id, message,
+        f"webpage(id={message.id})",
     ):
         return
 
@@ -274,12 +306,15 @@ async def _handle_webpage(
         )
 
 
-async def _handle_text(client, message, redirect_chat_id, rules, use_topics) -> None:
+async def _handle_text(
+    client, message, redirect_chat_id, rules, use_topics, forward_first
+) -> None:
     tags = extract_hashtags(message.text)
     targets = _resolve_targets(tags, rules, use_topics)
 
-    if _can_forward(targets) and await _try_forward(
-        client, redirect_chat_id, message, f"text(id={message.id})"
+    if await _maybe_forward(
+        forward_first, targets, client, redirect_chat_id, message,
+        f"text(id={message.id})",
     ):
         return
 

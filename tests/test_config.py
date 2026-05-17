@@ -238,3 +238,53 @@ class TestRoutesSidecar:
         assert len(s.topic_rules) == 1
         assert s.topic_rules[0].topic_id == 42
         assert s.topic_rules[0].include_or == ("#x",)
+
+
+class TestForwardFirstFlag:
+    def _write_env_and_load(self, tmp_path, monkeypatch, env_body):
+        env = tmp_path / ".env"
+        env.write_text(env_body, encoding="utf-8")
+        monkeypatch.setattr("bot.config.path_for", lambda _: env)
+        monkeypatch.setattr("bot.config.app_dir", lambda: tmp_path)
+        for k in (
+            "API_ID", "API_HASH", "MONITORED_CHAT_IDS", "MONITORED_CHAT_ID",
+            "CHAT_ID_TO_REDIRECT_MESSAGES", "FORWARD_FIRST",
+        ):
+            monkeypatch.delenv(k, raising=False)
+        return load_settings(interactive=False)
+
+    def test_default_is_false(self, tmp_path, monkeypatch):
+        s = self._write_env_and_load(
+            tmp_path, monkeypatch,
+            "API_ID=1\nAPI_HASH=h\nMONITORED_CHAT_IDS=1\nCHAT_ID_TO_REDIRECT_MESSAGES=2\n",
+        )
+        assert s.forward_first is False
+
+    def test_env_enables_flag(self, tmp_path, monkeypatch):
+        s = self._write_env_and_load(
+            tmp_path, monkeypatch,
+            "API_ID=1\nAPI_HASH=h\nMONITORED_CHAT_IDS=1\nCHAT_ID_TO_REDIRECT_MESSAGES=2\n"
+            "FORWARD_FIRST=true\n",
+        )
+        assert s.forward_first is True
+
+    def test_json_enables_flag(self, tmp_path, monkeypatch):
+        env = tmp_path / ".env"
+        env.write_text(
+            "API_ID=1\nAPI_HASH=h\nMONITORED_CHAT_IDS=1\nCHAT_ID_TO_REDIRECT_MESSAGES=2\n",
+            encoding="utf-8",
+        )
+        js = tmp_path / "config.json"
+        js.write_text(json.dumps({"forward_first": True}), encoding="utf-8")
+        monkeypatch.setattr(
+            "bot.config.path_for",
+            lambda key: env if key == "ENV_FILE" else js,
+        )
+        monkeypatch.setattr("bot.config.app_dir", lambda: tmp_path)
+        for k in (
+            "API_ID", "API_HASH", "MONITORED_CHAT_IDS", "MONITORED_CHAT_ID",
+            "CHAT_ID_TO_REDIRECT_MESSAGES", "FORWARD_FIRST",
+        ):
+            monkeypatch.delenv(k, raising=False)
+        s = load_settings(interactive=False)
+        assert s.forward_first is True
