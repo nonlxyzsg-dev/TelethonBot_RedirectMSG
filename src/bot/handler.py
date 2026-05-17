@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from collections.abc import Iterable
 from pathlib import Path
 
 from telethon import TelegramClient, events
 from telethon.errors import ChatForwardsRestrictedError, FloodWaitError, RPCError
+from telethon.tl.functions.messages import ForwardMessagesRequest
 from telethon.tl.types import MessageMediaWebPage
 
 from bot.media import (
@@ -63,17 +65,33 @@ async def _with_retry(coro_factory, description: str):
     raise last_exc
 
 
-async def _try_forward(client: TelegramClient, target: int, messages, description: str) -> bool:
-    """Пробует переслать сообщение(я) как есть через forward_messages.
-    drop_author=True — чтобы выглядело как наше сообщение (без шапки
-    "Forwarded from"), это сохраняет существующий UX бота.
-    Возвращает True при успехе. False — если источник запретил пересылку
-    (noforwards), в этом случае вызывающий код должен скачать и
-    переотправить от себя. Остальные ошибки пробрасываются."""
-    msgs = list(messages) if isinstance(messages, (list, tuple)) else [messages]
+def _random_id() -> int:
+    return random.randint(-(2**63), 2**63 - 1)
+
+
+async def _forward_request(
+    client: TelegramClient,
+    from_peer,
+    to_peer,
+    msg_ids: list[int],
+    top_msg_id: int | None,
+    description: str,
+) -> bool:
+    """Один вызов raw ForwardMessagesRequest с опциональным top_msg_id
+    (для доставки в конкретную тему форума). Возвращает True при успехе,
+    False — если источник защищён (ChatForwardsRestrictedError). Остальные
+    ошибки пробрасываются после исчерпания ретраев."""
     for attempt in range(1, RETRY_ATTEMPTS + 1):
         try:
-            await client.forward_messages(target, msgs, drop_author=True)
+            request = ForwardMessagesRequest(
+                from_peer=from_peer,
+                to_peer=to_peer,
+                id=list(msg_ids),
+                random_id=[_random_id() for _ in msg_ids],
+                drop_author=True,
+                top_msg_id=top_msg_id,
+            )
+            await client(request)
             return True
         except ChatForwardsRestrictedError:
             log.info("Источник защищён от пересылки — fallback на download для %s", description)
@@ -110,8 +128,9 @@ def register_handler(
     Иначе — обычная пересылка одного сообщения в redirect_chat_id.
 
     forward_first=True включает экспериментальный режим: бот сначала
-    пробует Telegram-форвард (быстро, без скачивания), и только при
-    ошибке или защите источника скачивает медиа и шлёт от себя.
+    пробует Telegram-форвард через raw ForwardMessagesRequest с
+    top_msg_id (работает в т.ч. при доставке в темы форума), и только
+    при ошибке или защите источника скачивает медиа и шлёт от себя.
     По умолчанию выключен — поведение как раньше (всегда download+upload).
     """
     monitored = list(monitored_chat_ids)
@@ -145,12 +164,6 @@ def register_handler(
             log.exception("Ошибка при обработке сообщения id=%s", message.id)
 
 
-def _can_forward(targets: list[int | None]) -> bool:
-    """Telethon.forward_messages не принимает top_msg_id, поэтому forward
-    возможен только когда не нужна доставка в конкретную тему форума."""
-    return all(t is None for t in targets)
-
-
 async def _maybe_forward(
     enabled: bool,
     targets: list[int | None],
@@ -161,14 +174,40 @@ async def _maybe_forward(
 ) -> bool:
     """Экспериментальный гейт перед download-путём.
 
-    Возвращает True, только если forward_first включён в конфиге, маршрут
-    не требует доставки в тему форума и Telegram принял форвард. На любую
-    ошибку — логируем и возвращаем False, чтобы вызывающий код упал в
-    привычный download+re-upload путь и сообщение не потерялось."""
-    if not enabled or not _can_forward(targets):
+    Если включён, шлёт ForwardMessagesRequest по каждому target (None ←→
+    основной чат / General, число ←→ тема форума через top_msg_id). На
+    защищённый источник или любую другую ошибку возвращает False, и
+    вызывающий код продолжает по привычному download+re-upload пути.
+    Сообщение не теряется ни в каком сценарии.
+
+    Чтобы не получить дубли (часть target уже доставлена форвардом, а
+    остальные пойдут через fallback), при защищённом источнике падаем
+    до отправки первого форварда — `noforwards` это свойство канала-
+    источника, а не отдельных target'ов."""
+    if not enabled:
         return False
+
+    msgs = list(messages) if isinstance(messages, (list, tuple)) else [messages]
+    if not msgs:
+        return True
+
+    first = msgs[0]
+    if getattr(getattr(first, "chat", None), "noforwards", False):
+        return False
+
     try:
-        return await _try_forward(client, target_chat_id, messages, description)
+        from_peer = await client.get_input_entity(first.chat_id)
+        to_peer = await client.get_input_entity(target_chat_id)
+        msg_ids = [m.id for m in msgs]
+        for top_msg_id in targets:
+            ok = await _forward_request(
+                client, from_peer, to_peer, msg_ids,
+                top_msg_id=top_msg_id,
+                description=f"{description}, topic={top_msg_id}",
+            )
+            if not ok:
+                return False
+        return True
     except Exception:
         log.exception("forward-first упал на '%s', fallback на download", description)
         return False
