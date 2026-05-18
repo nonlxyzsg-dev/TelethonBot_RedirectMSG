@@ -139,9 +139,10 @@ def register_handler(
     @client.on(events.NewMessage(chats=monitored))
     async def handler(event):
         message = event.message
+        kind = _message_kind(message)
         log.info(
-            "Сообщение id=%s из chat=%s (grouped_id=%s)",
-            message.id, event.chat_id, message.grouped_id,
+            "Сообщение id=%s из chat=%s — %s (grouped_id=%s)",
+            message.id, event.chat_id, kind, message.grouped_id,
         )
         try:
             if message.grouped_id:
@@ -162,6 +163,22 @@ def register_handler(
                 )
         except Exception:
             log.exception("Ошибка при обработке сообщения id=%s", message.id)
+
+
+def _message_kind(message) -> str:
+    """Грубо классифицирует сообщение для логов: text / album / webpage / photo / video / voice / ..."""
+    if message.grouped_id:
+        return "album"
+    if isinstance(message.media, MessageMediaWebPage):
+        return "webpage"
+    if message.media:
+        for attr in ("photo", "voice", "video_note", "sticker", "gif", "video", "audio"):
+            if getattr(message, attr, None):
+                return attr
+        return "media"
+    if message.text:
+        return "text"
+    return "empty"
 
 
 async def _maybe_forward(
@@ -185,6 +202,7 @@ async def _maybe_forward(
     до отправки первого форварда — `noforwards` это свойство канала-
     источника, а не отдельных target'ов."""
     if not enabled:
+        log.info("%s: forward-first выкл, идём в download-путь", description)
         return False
 
     msgs = list(messages) if isinstance(messages, (list, tuple)) else [messages]
@@ -193,23 +211,31 @@ async def _maybe_forward(
 
     first = msgs[0]
     if getattr(getattr(first, "chat", None), "noforwards", False):
+        log.info("%s: источник защищён (noforwards), идём в download-путь", description)
         return False
 
     try:
         from_peer = await client.get_input_entity(first.chat_id)
         to_peer = await client.get_input_entity(target_chat_id)
         msg_ids = [m.id for m in msgs]
+        log.info(
+            "%s: forward-first попытка, %d target(ов): %s",
+            description, len(targets),
+            [("General" if t is None else f"topic={t}") for t in targets],
+        )
         for top_msg_id in targets:
+            label = "General" if top_msg_id is None else f"topic={top_msg_id}"
             ok = await _forward_request(
                 client, from_peer, to_peer, msg_ids,
                 top_msg_id=top_msg_id,
-                description=f"{description}, topic={top_msg_id}",
+                description=f"{description} → {label}",
             )
             if not ok:
                 return False
+            log.info("%s: forward → %s OK", description, label)
         return True
     except Exception:
-        log.exception("forward-first упал на '%s', fallback на download", description)
+        log.exception("%s: forward-first упал, fallback на download", description)
         return False
 
 
@@ -230,7 +256,9 @@ def _resolve_targets(
     if not topic_ids:
         log.warning("Ни одно правило не сработало для тегов %s — шлю в General", tags)
         return [None]
-    return [reply_to_for_topic(t) for t in topic_ids]
+    targets = [reply_to_for_topic(t) for t in topic_ids]
+    log.info("Теги %s → темы %s", sorted(tags) or "<нет>", topic_ids)
+    return targets
 
 
 async def _handle_album(
@@ -270,6 +298,7 @@ async def _handle_album(
         if not files:
             return
         for reply_to in targets:
+            label = "General" if reply_to is None else f"topic={reply_to}"
             await _with_retry(
                 lambda rt=reply_to: client.send_file(
                     redirect_chat_id,
@@ -279,6 +308,7 @@ async def _handle_album(
                 ),
                 f"send_file(album, reply_to={reply_to})",
             )
+            log.info("album(grouped_id=%s): download+upload → %s OK", grouped_id, label)
     finally:
         cleanup(files)
 
@@ -305,6 +335,7 @@ async def _handle_media(
         return
     try:
         for reply_to in targets:
+            label = "General" if reply_to is None else f"topic={reply_to}"
             await _with_retry(
                 lambda rt=reply_to: client.send_file(
                     redirect_chat_id,
@@ -315,6 +346,7 @@ async def _handle_media(
                 ),
                 f"send_file(media, reply_to={reply_to})",
             )
+            log.info("media(id=%s): download+upload → %s OK", message.id, label)
     finally:
         cleanup([path])
 
@@ -337,12 +369,14 @@ async def _handle_webpage(
         return
 
     for reply_to in targets:
+        label = "General" if reply_to is None else f"topic={reply_to}"
         await _with_retry(
             lambda rt=reply_to: client.send_message(
                 redirect_chat_id, payload, reply_to=rt
             ),
             f"send_message(webpage, reply_to={reply_to})",
         )
+        log.info("webpage(id=%s): send_message → %s OK", message.id, label)
 
 
 async def _handle_text(
@@ -358,9 +392,11 @@ async def _handle_text(
         return
 
     for reply_to in targets:
+        label = "General" if reply_to is None else f"topic={reply_to}"
         await _with_retry(
             lambda rt=reply_to: client.send_message(
                 redirect_chat_id, message.text, reply_to=rt
             ),
             f"send_message(text, reply_to={reply_to})",
         )
+        log.info("text(id=%s): send_message → %s OK", message.id, label)
