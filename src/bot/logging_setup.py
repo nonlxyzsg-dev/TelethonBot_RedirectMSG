@@ -30,6 +30,11 @@ def setup_logging(level_name: str, log_file: Path) -> None:
     console_handler.setFormatter(formatter)
     root.addHandler(console_handler)
 
+    # Telethon-овская внутренняя синхронизация (Got difference, MTProtoSender и
+    # пр.) на INFO/DEBUG генерит шум, к работе бота отношения не имеющий.
+    # Глушим до WARNING — реальные проблемы пробьются, рутина — нет.
+    logging.getLogger("telethon").setLevel(logging.WARNING)
+
 
 def prompt_log_level(default: str = "INFO") -> str:
     """Интерактивный выбор уровня логирования. Возвращает имя уровня.
