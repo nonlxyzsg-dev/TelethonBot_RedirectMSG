@@ -1,6 +1,29 @@
 # CHANGELOG
 
 
+## v1.5.1 (2026-05-18)
+
+### Bug Fixes
+
+- Триггер релиза для глушения шума telethon в логах
+  ([`c1aa8f8`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/c1aa8f88312913095bc55cdb4f5ba5bac4f4265b))
+
+В предыдущем коммите a9bee26 я ошибочно поставил префикс chore:, который semantic-release пропускает
+  без релиза. Сама правка уже в main: telethon-логгер выставлен на WARNING, INFO-шум от 'Got
+  difference for channel ...' пропал. Этот пустой коммит нужен только чтобы semantic-release увидел
+  fix: и выпустил патч-версию.
+
+### Chores
+
+- Глушим логи telethon до WARNING
+  ([`a9bee26`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/a9bee26efe00b1ed2822231e4734f591662e0b32))
+
+Внутренняя синхронизация Telethon (Got difference for channel ..., MTProtoSender connect/handshake и
+  пр.) на INFO/DEBUG засоряет лог сообщениями, которые к работе бота отношения не имеют. Выставляем
+  'telethon' logger в WARNING — реальные ошибки пробьются, рутина нет. Уровень самого бота (bot.*)
+  определяется пользовательским LOG_LEVEL.
+
+
 ## v1.5.0 (2026-05-17)
 
 ### Features
