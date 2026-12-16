@@ -288,3 +288,77 @@ class TestForwardFirstFlag:
             monkeypatch.delenv(k, raising=False)
         s = load_settings(interactive=False)
         assert s.forward_first is True
+
+
+class TestHealthcheckSettings:
+    def _write_env_and_load(self, tmp_path, monkeypatch, env_body=""):
+        env = tmp_path / ".env"
+        env.write_text(
+            "API_ID=1\nAPI_HASH=h\nMONITORED_CHAT_IDS=1\nCHAT_ID_TO_REDIRECT_MESSAGES=2\n"
+            + env_body,
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("bot.config.path_for", lambda _: env)
+        monkeypatch.setattr("bot.config.app_dir", lambda: tmp_path)
+        for k in (
+            "API_ID", "API_HASH", "MONITORED_CHAT_IDS", "MONITORED_CHAT_ID",
+            "CHAT_ID_TO_REDIRECT_MESSAGES",
+            "HEALTHCHECK_ENABLED", "HEALTHCHECK_INTERVAL",
+            "HEALTHCHECK_TIMEOUT", "HEALTHCHECK_STALE_AFTER", "HEALTHCHECK_FAIL_LIMIT",
+        ):
+            monkeypatch.delenv(k, raising=False)
+        return load_settings(interactive=False)
+
+    def test_defaults_enabled_300_60_300_2(self, tmp_path, monkeypatch):
+        s = self._write_env_and_load(tmp_path, monkeypatch)
+        assert s.healthcheck_enabled is True
+        assert s.healthcheck_interval == 300
+        assert s.healthcheck_timeout == 60
+        assert s.healthcheck_stale_after == 300
+        assert s.healthcheck_fail_limit == 2
+
+    def test_env_overrides(self, tmp_path, monkeypatch):
+        s = self._write_env_and_load(
+            tmp_path, monkeypatch,
+            "HEALTHCHECK_ENABLED=false\nHEALTHCHECK_INTERVAL=120\n"
+            "HEALTHCHECK_TIMEOUT=30\nHEALTHCHECK_STALE_AFTER=60\nHEALTHCHECK_FAIL_LIMIT=5\n",
+        )
+        assert s.healthcheck_enabled is False
+        assert s.healthcheck_interval == 120
+        assert s.healthcheck_timeout == 30
+        assert s.healthcheck_stale_after == 60
+        assert s.healthcheck_fail_limit == 5
+
+    def test_json_overrides_env(self, tmp_path, monkeypatch):
+        env = tmp_path / ".env"
+        env.write_text(
+            "API_ID=1\nAPI_HASH=h\nMONITORED_CHAT_IDS=1\nCHAT_ID_TO_REDIRECT_MESSAGES=2\n"
+            "HEALTHCHECK_INTERVAL=120\n",
+            encoding="utf-8",
+        )
+        js = tmp_path / "config.json"
+        js.write_text(json.dumps({"healthcheck_interval": 900}), encoding="utf-8")
+        monkeypatch.setattr(
+            "bot.config.path_for",
+            lambda key: env if key == "ENV_FILE" else js,
+        )
+        monkeypatch.setattr("bot.config.app_dir", lambda: tmp_path)
+        for k in (
+            "API_ID", "API_HASH", "MONITORED_CHAT_IDS", "MONITORED_CHAT_ID",
+            "CHAT_ID_TO_REDIRECT_MESSAGES", "HEALTHCHECK_INTERVAL",
+        ):
+            monkeypatch.delenv(k, raising=False)
+        s = load_settings(interactive=False)
+        assert s.healthcheck_interval == 900
+
+    def test_too_small_interval_raises(self, tmp_path, monkeypatch):
+        with pytest.raises(ValueError, match="HEALTHCHECK_INTERVAL"):
+            self._write_env_and_load(tmp_path, monkeypatch, "HEALTHCHECK_INTERVAL=1\n")
+
+    def test_too_small_stale_after_raises(self, tmp_path, monkeypatch):
+        with pytest.raises(ValueError, match="HEALTHCHECK_STALE_AFTER"):
+            self._write_env_and_load(tmp_path, monkeypatch, "HEALTHCHECK_STALE_AFTER=10\n")
+
+    def test_zero_fail_limit_raises(self, tmp_path, monkeypatch):
+        with pytest.raises(ValueError, match="HEALTHCHECK_FAIL_LIMIT"):
+            self._write_env_and_load(tmp_path, monkeypatch, "HEALTHCHECK_FAIL_LIMIT=0\n")

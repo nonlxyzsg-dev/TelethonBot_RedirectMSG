@@ -34,6 +34,7 @@ src/bot/
     ttlset.py       bounded LRU + TTL для дедупа grouped_id
     media.py        guess_ext, pick_caption, download, cleanup
     handler.py      NewMessage, альбомы, webpage, ретраи
+    healthcheck.py  детектор «глухоты» потока обновлений => exit 70
 ```
 
 Поток запуска: `load_settings` → `setup_logging` → `migrate_legacy_session`

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import getpass
 import logging
 import sys
@@ -22,6 +23,13 @@ from telethon.network import ConnectionTcpMTProxyRandomizedIntermediate
 
 from bot.config import Settings, load_settings
 from bot.handler import register_handler
+from bot.healthcheck import (
+    HealthState,
+    probe_once,
+    register_healthcheck,
+    resolve_monitored,
+    run_healthcheck,
+)
 from bot.logging_setup import prompt_log_level, setup_logging
 from bot.media import cleanup_temp_dir
 from bot.paths import LOG_FILE, PROXIES_FILE, app_dir, path_for
@@ -256,6 +264,22 @@ async def run_async() -> None:
         client = await _start_client(settings)
         await _authorize_if_needed(client, settings)
         monitored, redirect = await _confirm_chats(client, settings)
+        health_state: HealthState | None = None
+        monitored_canonical: list[int] = []
+        if settings.healthcheck_enabled:
+            try:
+                monitored_canonical = await resolve_monitored(
+                    client, monitored, timeout_s=settings.healthcheck_timeout
+                )
+            except Exception as exc:
+                # Строгий отказ: без канонизации ключи слушателя и пробы
+                # разъезжаются и детектор ронял бы исправный процесс.
+                log.warning("Healthcheck отключён: канонизация источников не удалась: %r", exc)
+            else:
+                health_state = HealthState()
+                # Слушатель ставится ДО боевого хэндлера: планка поднимается в момент
+                # диспетчеризации, а не после долгой загрузки медиа (см. healthcheck.py).
+                register_healthcheck(client, monitored_canonical, health_state)
         register_handler(
             client,
             monitored,
@@ -271,7 +295,34 @@ async def run_async() -> None:
             "включены" if settings.use_topics else "выключены",
             "вкл (экспериментально)" if settings.forward_first else "выкл",
         )
-        await client.run_until_disconnected()
+        health_task: asyncio.Task | None = None
+        if settings.healthcheck_enabled and health_state is not None:
+            # Первая читка ставит планки: старая история не считается глухотой.
+            await probe_once(
+                client,
+                monitored_canonical,
+                health_state,
+                settings.healthcheck_stale_after,
+                rpc_timeout_s=settings.healthcheck_timeout,
+            )
+            health_task = asyncio.create_task(
+                run_healthcheck(
+                    client,
+                    monitored_canonical,
+                    health_state,
+                    interval_s=settings.healthcheck_interval,
+                    fail_limit=settings.healthcheck_fail_limit,
+                    stale_after_s=settings.healthcheck_stale_after,
+                    rpc_timeout_s=settings.healthcheck_timeout,
+                )
+            )
+        try:
+            await client.run_until_disconnected()
+        finally:
+            if health_task is not None:
+                health_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await health_task
     finally:
         if client is not None:
             try:

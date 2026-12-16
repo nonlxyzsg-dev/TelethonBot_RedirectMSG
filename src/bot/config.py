@@ -43,6 +43,11 @@ DEFAULTS: dict[str, str] = {
     "LOG_LEVEL": "INFO",
     "USE_TOPICS": "false",
     "FORWARD_FIRST": "false",
+    "HEALTHCHECK_ENABLED": "true",
+    "HEALTHCHECK_INTERVAL": "300",
+    "HEALTHCHECK_TIMEOUT": "60",
+    "HEALTHCHECK_STALE_AFTER": "300",
+    "HEALTHCHECK_FAIL_LIMIT": "2",
 }
 
 ROUTES_FILE_NAME = "routes.json"
@@ -59,6 +64,11 @@ JSON_KEY_TO_ENV: dict[str, str] = {
     "session_name": "SESSION_NAME",
     "log_level": "LOG_LEVEL",
     "forward_first": "FORWARD_FIRST",
+    "healthcheck_enabled": "HEALTHCHECK_ENABLED",
+    "healthcheck_interval": "HEALTHCHECK_INTERVAL",
+    "healthcheck_timeout": "HEALTHCHECK_TIMEOUT",
+    "healthcheck_stale_after": "HEALTHCHECK_STALE_AFTER",
+    "healthcheck_fail_limit": "HEALTHCHECK_FAIL_LIMIT",
 }
 
 
@@ -71,6 +81,11 @@ class Settings:
     use_topics: bool = False
     topic_rules: tuple[TopicRule, ...] = ()
     forward_first: bool = False
+    healthcheck_enabled: bool = True
+    healthcheck_interval: int = 300
+    healthcheck_timeout: int = 60
+    healthcheck_stale_after: int = 300
+    healthcheck_fail_limit: int = 2
     device_model: str = DEFAULTS["DEVICE_MODEL"]
     system_version: str = DEFAULTS["SYSTEM_VERSION"]
     app_version: str = DEFAULTS["APP_VERSION"]
@@ -266,6 +281,16 @@ def load_settings(interactive: bool = True) -> Settings:
     use_topics = _to_bool(layer.get("USE_TOPICS")) if json_use_topics is None else json_use_topics
     rules = json_rules if json_rules is not None else _load_sidecar_routes()
     forward_first = _to_bool(layer.get("FORWARD_FIRST"))
+    healthcheck_interval = _to_int(layer.get("HEALTHCHECK_INTERVAL"), "HEALTHCHECK_INTERVAL")
+    healthcheck_timeout = _to_int(layer.get("HEALTHCHECK_TIMEOUT"), "HEALTHCHECK_TIMEOUT")
+    healthcheck_stale_after = _to_int(layer.get("HEALTHCHECK_STALE_AFTER"), "HEALTHCHECK_STALE_AFTER")
+    healthcheck_fail_limit = _to_int(layer.get("HEALTHCHECK_FAIL_LIMIT"), "HEALTHCHECK_FAIL_LIMIT")
+    if healthcheck_interval < 5 or healthcheck_timeout < 5:
+        raise ValueError("HEALTHCHECK_INTERVAL и HEALTHCHECK_TIMEOUT должны быть >= 5 секунд")
+    if healthcheck_stale_after < 30:
+        raise ValueError("HEALTHCHECK_STALE_AFTER должен быть >= 30 секунд")
+    if healthcheck_fail_limit < 1:
+        raise ValueError("HEALTHCHECK_FAIL_LIMIT должен быть >= 1")
 
     return Settings(
         api_id=_to_int(layer["API_ID"], "API_ID"),
@@ -277,6 +302,11 @@ def load_settings(interactive: bool = True) -> Settings:
         use_topics=use_topics,
         topic_rules=tuple(rules),
         forward_first=forward_first,
+        healthcheck_enabled=_to_bool(layer.get("HEALTHCHECK_ENABLED")),
+        healthcheck_interval=healthcheck_interval,
+        healthcheck_timeout=healthcheck_timeout,
+        healthcheck_stale_after=healthcheck_stale_after,
+        healthcheck_fail_limit=healthcheck_fail_limit,
         device_model=layer.get("DEVICE_MODEL", DEFAULTS["DEVICE_MODEL"]),
         system_version=layer.get("SYSTEM_VERSION", DEFAULTS["SYSTEM_VERSION"]),
         app_version=layer.get("APP_VERSION", DEFAULTS["APP_VERSION"]),
