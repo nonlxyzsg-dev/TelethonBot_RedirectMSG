@@ -1,6 +1,14 @@
 # CHANGELOG
 
 
+## v1.7.0 (2026-12-16)
+
+### Features
+
+- Добавлен детектор глухоты потока обновлений (HEALTHCHECK_*)
+  ([`612fa32`](https://github.com/nonlxyzsg-dev/TelethonBot_RedirectMSG/commit/612fa326e1e9b77c67b3110ac9d2e5d8b3b42117))
+
+
 ## v1.6.0 (2026-05-18)
 
 ### Documentation
